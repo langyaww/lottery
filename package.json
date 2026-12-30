@@ -1,0 +1,32 @@
+{
+  "name": "lottery-deepseek",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "双色球与超级大乐透最近 200 期数据观察与模拟选号",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "data:update": "node scripts/fetch-draws.mjs",
+    "data:validate": "node scripts/validate-snapshot.mjs"
+  },
+  "dependencies": {
+    "echarts": "^5.6.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.4.1",
+    "typescript": "~5.8.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.1.3"
+  }
+}
