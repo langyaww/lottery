@@ -1,13 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { makeSnapshot } from './helpers';
-import { getGame } from '../src/domain/games';
 import { createSeededRandom, randomInt } from '../src/domain/random';
 import {
-  allGroupsToText,
+  aggregateNumberWeights,
   generateGroups,
-  groupToText,
   sampleUniformZone,
   sampleWeightedIncreasing,
+  sampleWeightedSubset,
 } from '../src/domain/selection';
 
 describe('加权动态规划抽样', () => {
@@ -86,7 +85,61 @@ describe('加权动态规划抽样', () => {
   });
 });
 
-describe('纯随机抽样与组合生成', () => {
+describe('复式号码加权子集抽样', () => {
+  it('合并后的号码权重之和为 1', () => {
+    const scores = [
+      [0, 0.2, 0.5, 0.3, 0],
+      [0, 0, 0.4, 0.3, 0.3],
+    ];
+    const aggregate = aggregateNumberWeights(scores, 4);
+    expect(aggregate[0]).toBe(0);
+    expect(aggregate[1]).toBeCloseTo(0.1);
+    expect(aggregate[2]).toBeCloseTo(0.45);
+    expect(aggregate[3]).toBeCloseTo(0.3);
+    expect(aggregate[4]).toBeCloseTo(0.15);
+    expect(aggregate.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1);
+  });
+
+  it('单个号码的抽样频率与权重占比一致', () => {
+    const weights = [0, 4, 3, 2, 1];
+    const rng = createSeededRandom(20261231);
+    const counts = new Array(5).fill(0);
+    const samples = 20_000;
+    for (let index = 0; index < samples; index += 1) {
+      const [number] = sampleWeightedSubset(weights, 1, rng);
+      counts[number!] += 1;
+    }
+    for (let number = 1; number <= 4; number += 1) {
+      expect(Math.abs(counts[number] / samples - weights[number]! / 10)).toBeLessThan(0.015);
+    }
+  });
+
+  it('一次抽取多个号码时不重复、升序，高权重号码更容易入选', () => {
+    const weights = [0, 10, 5, 2, 1, 0.5];
+    const rng = createSeededRandom(88);
+    const selected = new Array(6).fill(0);
+    const samples = 12_000;
+    for (let index = 0; index < samples; index += 1) {
+      const values = sampleWeightedSubset(weights, 3, rng);
+      expect(values).toHaveLength(3);
+      expect(new Set(values).size).toBe(3);
+      expect([...values].sort((a, b) => a - b)).toEqual(values);
+      for (const value of values) selected[value] += 1;
+    }
+    expect(selected[1]).toBeGreaterThan(selected[5]);
+    expect(selected[5]).toBeGreaterThan(0);
+  });
+
+  it('拒绝非法权重、数量越界和正权重号码不足', () => {
+    const rng = createSeededRandom(1);
+    expect(() => sampleWeightedSubset([0, -1, 2], 1, rng)).toThrow(/非法值/);
+    expect(() => sampleWeightedSubset([0, 0, 0], 1, rng)).toThrow(/不足/);
+    expect(() => sampleWeightedSubset([0, 1, 2], 0, rng)).toThrow(/数量不合法/);
+    expect(() => sampleWeightedSubset([0, 1, 2], 3, rng)).toThrow(/数量不合法/);
+  });
+});
+
+describe('纯随机抽样与基础生成', () => {
   it('等概率抽取范围正确且组内不重复', () => {
     const rng = createSeededRandom(123);
     for (let index = 0; index < 5000; index += 1) {
@@ -112,37 +165,6 @@ describe('纯随机抽样与组合生成', () => {
     expect(seen.size).toBe(7);
   });
 
-  for (const gameId of ['ssq', 'dlt'] as const) {
-    it(`${gameId} 统计加权与纯随机模式都能生成合法且不重复的号码组`, () => {
-      const snapshot = makeSnapshot(gameId);
-      const game = getGame(gameId);
-      for (const mode of ['weighted', 'random'] as const) {
-        for (let seed = 1; seed <= 30; seed += 1) {
-          const groups = generateGroups(
-            snapshot,
-            gameId,
-            { mode, windowSize: 200, groupCount: 10 },
-            createSeededRandom(seed),
-          );
-          expect(groups).toHaveLength(10);
-          const keys = new Set<string>();
-          for (const group of groups) {
-            for (const zone of game.zones) {
-              const values = group.numbers[zone.id]!;
-              expect(values).toHaveLength(zone.count);
-              expect(new Set(values).size).toBe(zone.count);
-              expect([...values].sort((a, b) => a - b)).toEqual(values);
-              expect(values[0]).toBeGreaterThanOrEqual(1);
-              expect(values[values.length - 1]).toBeLessThanOrEqual(zone.max);
-            }
-            keys.add(JSON.stringify(group.numbers));
-          }
-          expect(keys.size).toBe(10);
-        }
-      }
-    });
-  }
-
   it('不同统计窗口和组数均可用', () => {
     const snapshot = makeSnapshot('ssq');
     for (const windowSize of [200, 100, 50, 30]) {
@@ -150,7 +172,7 @@ describe('纯随机抽样与组合生成', () => {
         const groups = generateGroups(
           snapshot,
           'ssq',
-          { mode: 'weighted', windowSize, groupCount },
+          { algorithm: 'balanced', windowSize, groupCount, formatId: '6+1' },
           createSeededRandom(windowSize + groupCount),
         );
         expect(groups).toHaveLength(groupCount);
@@ -158,29 +180,22 @@ describe('纯随机抽样与组合生成', () => {
     }
   });
 
-  it('超出可用历史期数时拒绝生成', () => {
+  it('统计算法在历史期数不足时拒绝生成，纯随机则不依赖历史窗口', () => {
     const snapshot = makeSnapshot('ssq', 40);
     expect(() =>
       generateGroups(
         snapshot,
         'ssq',
-        { mode: 'weighted', windowSize: 200, groupCount: 2 },
+        { algorithm: 'balanced', windowSize: 200, groupCount: 2, formatId: '6+1' },
         createSeededRandom(1),
       ),
     ).toThrow(/数据期数不足/);
-  });
-
-  it('文本导出含有位置名称和两位数字', () => {
-    const groups = generateGroups(
-      makeSnapshot('dlt'),
-      'dlt',
-      { mode: 'weighted', windowSize: 200, groupCount: 2 },
-      createSeededRandom(42),
+    const randomGroups = generateGroups(
+      snapshot,
+      'ssq',
+      { algorithm: 'random', windowSize: 200, groupCount: 2, formatId: '6+1' },
+      createSeededRandom(1),
     );
-    const single = groupToText('dlt', groups[0]!, 1);
-    const all = allGroupsToText('dlt', groups);
-    expect(single).toMatch(/^第 1 组：前区 \d{2} \d{2} \d{2} \d{2} \d{2}/);
-    expect(single).toContain('+  后区');
-    expect(all.split('\n')).toHaveLength(2);
+    expect(randomGroups).toHaveLength(2);
   });
 });

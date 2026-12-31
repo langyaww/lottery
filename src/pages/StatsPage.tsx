@@ -60,7 +60,7 @@ export function StatsPage({ snapshots }: StatsPageProps) {
           <div className="intro-main">
             <span className="eyebrow">LOTTERY DATA NOTES · 01</span>
             <h1>
-              把随机，<span>看得更清楚。</span>
+              把随机<span>看得更清楚</span>
             </h1>
             <p>
               最近 200 期开奖数据、号码频率与位置分布。每张图都给出纯随机开奖下的理论基线，
@@ -70,9 +70,9 @@ export function StatsPage({ snapshots }: StatsPageProps) {
           <aside className="intro-note" aria-label="阅读提示">
             <span className="intro-note-label">阅读之前</span>
             <p>
-              频率描述过去，
+              频率描述过去
               <br />
-              <em>随机</em>决定下一期。
+              <em>随机</em>决定下一期
             </p>
             <span>历史数据不能预测开奖结果。</span>
           </aside>

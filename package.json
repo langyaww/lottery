@@ -1,7 +1,7 @@
 {
   "name": "lottery-deepseek",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "双色球与超级大乐透最近 200 期数据观察与模拟选号",
   "engines": {

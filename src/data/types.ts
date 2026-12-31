@@ -4,7 +4,7 @@ export type ZoneId = 'red' | 'blue' | 'front' | 'back';
 
 export type ZoneTone = 'red' | 'blue';
 
-export type SelectionMode = 'weighted' | 'random';
+export type AlgorithmId = 'balanced' | 'long_term' | 'recent_hot' | 'random';
 
 export interface Draw {
   issue: string;

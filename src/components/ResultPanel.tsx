@@ -1,16 +1,21 @@
 import { Fragment } from 'react';
+import type { AlgorithmId } from '../data/types';
 import type { GameConfig, WindowSize } from '../domain/games';
-import type { SelectionMode } from '../data/types';
+import { getAlgorithm } from '../domain/algorithms';
+import { getFormat } from '../domain/formats';
 import type { GeneratedGroup } from '../domain/selection';
 import { groupToText } from '../domain/selection';
 import { formatDateTime, pad2 } from '../domain/format';
 import { IconCheck, IconCopy, IconInfo, IconSpark } from './icons';
 import { NumberBall } from './NumberBall';
 
-export type CopyState = 'idle' | 'copied' | 'failed';
+export type CopyFeedback =
+  | { status: 'copied' | 'failed'; target: 'all' | number }
+  | null;
 
 export interface ResultMeta {
-  mode: SelectionMode;
+  algorithm: AlgorithmId;
+  formatId: string;
   windowSize: WindowSize;
   groupCount: number;
   generatedAt: string;
@@ -24,18 +29,23 @@ interface ResultPanelProps {
   rolling: boolean;
   error: string | null;
   meta: ResultMeta | null;
-  copyState: CopyState;
-  onCopy: () => void;
+  feedback: CopyFeedback;
+  onCopyAll: () => void;
+  onCopyGroup: (index: number) => void;
 }
 
 function ResultGroups({
   game,
   groups,
   rolling,
+  feedback,
+  onCopyGroup,
 }: {
   game: GameConfig;
   groups: GeneratedGroup[];
   rolling: boolean;
+  feedback: CopyFeedback;
+  onCopyGroup: (index: number) => void;
 }) {
   return (
     <div
@@ -43,29 +53,47 @@ function ResultGroups({
       role="list"
       aria-label={rolling ? '正在变化的模拟号码' : '模拟选号结果'}
     >
-      {groups.map((group, index) => (
-        <div
-          className="result-group"
-          key={index}
-          role="listitem"
-          aria-label={groupToText(game.id, group, index + 1)}
-          style={rolling ? undefined : { animationDelay: `${index * 48}ms` }}
-        >
-          <span className="group-number">{pad2(index + 1)}</span>
-          <div className="ticket-balls" aria-hidden="true">
-            {game.zones.map((zone, zoneIndex) => (
-              <Fragment key={zone.id}>
-                {zoneIndex > 0 && <span className="ticket-plus">+</span>}
-                <span className="ticket-zone">
-                  {(group.numbers[zone.id] ?? []).map((value) => (
-                    <NumberBall key={value} value={value} tone={zone.tone} size="md" />
-                  ))}
-                </span>
-              </Fragment>
-            ))}
+      {groups.map((group, index) => {
+        const copied = feedback?.status === 'copied' && feedback.target === index;
+        const failed = feedback?.status === 'failed' && feedback.target === index;
+        return (
+          <div
+            className="result-group"
+            key={index}
+            role="listitem"
+            aria-label={groupToText(game.id, group, index + 1)}
+            style={rolling ? undefined : { animationDelay: `${index * 48}ms` }}
+          >
+            <span className="group-number">{pad2(index + 1)}</span>
+            <div className="ticket-main">
+              <div className="ticket-balls" aria-hidden="true">
+                {game.zones.map((zone, zoneIndex) => (
+                  <Fragment key={zone.id}>
+                    {zoneIndex > 0 && <span className="ticket-plus">+</span>}
+                    <span className="ticket-zone">
+                      {(group.numbers[zone.id] ?? []).map((value) => (
+                        <NumberBall key={value} value={value} tone={zone.tone} size="md" />
+                      ))}
+                    </span>
+                  </Fragment>
+                ))}
+              </div>
+              {!rolling && (
+              <button
+                type="button"
+                className={`group-copy-button${copied ? ' is-copied' : ''}`}
+                onClick={() => onCopyGroup(index)}
+                disabled={copied}
+                aria-label={`复制第 ${index + 1} 组`}
+              >
+                {copied ? <IconCheck /> : <IconCopy />}
+                <span>{copied ? '已复制' : failed ? '重试' : '复制'}</span>
+              </button>
+              )}
+            </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -77,12 +105,23 @@ export function ResultPanel({
   rolling,
   error,
   meta,
-  copyState,
-  onCopy,
+  feedback,
+  onCopyAll,
+  onCopyGroup,
 }: ResultPanelProps) {
   const hasResult = Boolean(groups && meta && groups.length > 0);
-  const copyLabel =
-    copyState === 'copied' ? '已复制' : copyState === 'failed' ? '复制失败' : '复制全部';
+  const copyAllCopied = feedback?.status === 'copied' && feedback.target === 'all';
+  const copyAllFailed = feedback?.status === 'failed' && feedback.target === 'all';
+  const copyLabel = copyAllCopied ? '已复制' : copyAllFailed ? '复制失败' : '复制全部';
+  const algorithm = meta ? getAlgorithm(meta.algorithm) : null;
+  const format = meta ? getFormat(game.id, meta.formatId) : null;
+  const copyStatusMessage = !feedback
+    ? ''
+    : feedback.status === 'failed'
+      ? '复制失败，请重试'
+      : feedback.target === 'all'
+        ? '已复制全部号码'
+        : `已复制第 ${feedback.target + 1} 组`;
 
   return (
     <section className="panel result-panel" aria-labelledby="result-title">
@@ -94,10 +133,10 @@ export function ResultPanel({
         <button
           type="button"
           className="ghost-button"
-          onClick={onCopy}
-          disabled={!hasResult || rolling || Boolean(error) || copyState === 'copied'}
+          onClick={onCopyAll}
+          disabled={!hasResult || rolling || Boolean(error) || copyAllCopied}
         >
-          {copyState === 'copied' ? <IconCheck /> : <IconCopy />}
+          {copyAllCopied ? <IconCheck /> : <IconCopy />}
           {copyLabel}
         </button>
       </div>
@@ -106,9 +145,8 @@ export function ResultPanel({
         <span className="sr-only" role="status" aria-live="polite">
           {rolling
             ? '正在模拟摇号'
-            : hasResult && groups
-              ? `模拟摇号完成，共生成 ${groups.length} 组号码`
-              : ''}
+            : copyStatusMessage ||
+              (hasResult && groups ? `模拟摇号完成，共生成 ${groups.length} 组号码` : '')}
         </span>
 
         {error ? (
@@ -131,7 +169,13 @@ export function ResultPanel({
               正在模拟摇号，号码马上揭晓…
             </div>
             {previewGroups && previewGroups.length > 0 ? (
-              <ResultGroups game={game} groups={previewGroups} rolling />
+              <ResultGroups
+                game={game}
+                groups={previewGroups}
+                rolling
+                feedback={null}
+                onCopyGroup={onCopyGroup}
+              />
             ) : (
               <div className="rolling-placeholder" aria-hidden="true">
                 <span className="rolling-bar" />
@@ -140,23 +184,31 @@ export function ResultPanel({
               </div>
             )}
           </div>
-        ) : hasResult && groups && meta ? (
+        ) : hasResult && groups && meta && algorithm && format ? (
           <>
             <div className="results-meta">
-              <span className="result-chip result-chip--accent">
-                {meta.mode === 'weighted' ? '统计加权' : '纯随机'}
+              <span className="result-chip result-chip--accent">{algorithm.label}</span>
+              <span className="result-chip">
+                {format.label} · {format.isCompound ? '复式' : '单式'} · 每组 {format.betCount} 注
               </span>
-              {meta.mode === 'weighted' && (
+              {algorithm.usesHistory && (
                 <span className="result-chip">参考最近 {meta.windowSize} 期</span>
               )}
               <span className="result-chip">基于第 {meta.latestIssue} 期数据</span>
               <span className="result-chip">{formatDateTime(meta.generatedAt)} 生成</span>
             </div>
-            <ResultGroups game={game} groups={groups} rolling={false} />
+            <ResultGroups
+              game={game}
+              groups={groups}
+              rolling={false}
+              feedback={feedback}
+              onCopyGroup={onCopyGroup}
+            />
             <p className="result-footnote">
-              {meta.mode === 'weighted'
-                ? '由位置权重经动态规划加权抽样生成。模型分数不是中奖概率，这组号码也不会比其他号码更可能出现。'
-                : '由本机加密随机数等概率抽取生成，与统计加权方法的中奖概率完全相同。'}
+              {algorithm.resultNote}
+              {format.isCompound
+                ? ` 本次为 ${format.label} 复式，每组包含 ${format.betCount} 注单式；覆盖组合更多，但投入也更高，单注中奖概率不变。`
+                : ' 单式号码每注的客观中奖概率相同。'}
             </p>
           </>
         ) : (
@@ -167,7 +219,7 @@ export function ResultPanel({
               <span className="empty-ball empty-ball--plain">?</span>
             </div>
             <h3>还没有号码</h3>
-            <p>在左侧选择彩种与摇号方式，点击「开始模拟摇号」，这里会出现你的号码。</p>
+            <p>在左侧选择彩种、计算算法与号码规模，点击「开始模拟摇号」，这里会出现你的号码。</p>
             <span className="empty-hint">
               <IconSpark />
               最多一次生成 10 组，全部在本机完成
